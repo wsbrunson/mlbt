@@ -19,7 +19,7 @@ const BASE_URL: &str = "https://statsapi.mlb.com/api/";
 #[derive(Builder, Debug, Clone)]
 #[allow(clippy::upper_case_acronyms)]
 pub struct MLBApi {
-    #[builder(default = "Client::new()")]
+    #[builder(default = "MLBApi::default_client()")]
     client: Client,
     #[builder(default = "Duration::from_secs(10)")]
     timeout: Duration,
@@ -34,13 +34,43 @@ pub enum ApiError {
     Parsing(reqwest::Error, String),
 }
 
-impl ApiError {
-    pub fn log(&self) -> String {
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ApiError::Network(e, url) => format!("Network error for {url}: {e:?}"),
-            ApiError::API(e, url) => format!("API error for {url}: {e:?}"),
-            ApiError::Parsing(e, url) => format!("Parsing error for {url}: {e:?}"),
+            ApiError::Network(e, url) => write!(f, "Network error for {}: {}", url, e),
+            ApiError::API(e, url) => write!(f, "API error for {}: {}", url, e),
+            ApiError::Parsing(e, url) => write!(f, "Parsing error for {}: {}", url, e),
         }
+    }
+}
+
+impl std::error::Error for ApiError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ApiError::Network(e, _) | ApiError::API(e, _) | ApiError::Parsing(e, _) => Some(e),
+        }
+    }
+}
+
+impl ApiError {
+    /// Get the URL associated with this error
+    pub fn url(&self) -> &str {
+        match self {
+            ApiError::Network(_, url) | ApiError::API(_, url) | ApiError::Parsing(_, url) => url,
+        }
+    }
+    
+    /// Get the underlying reqwest error
+    pub fn reqwest_error(&self) -> &reqwest::Error {
+        match self {
+            ApiError::Network(e, _) | ApiError::API(e, _) | ApiError::Parsing(e, _) => e,
+        }
+    }
+
+    /// Legacy method for backward compatibility
+    #[deprecated(since = "0.1.0", note = "Use std::fmt::Display instead")]
+    pub fn log(&self) -> String {
+        self.to_string()
     }
 }
 
@@ -70,10 +100,31 @@ impl fmt::Display for StatGroup {
 }
 
 impl MLBApi {
+    fn default_client() -> Client {
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        }
+        
+        match Self::try_platform_verifier_client() {
+            Ok(client) => client,
+            Err(_) => Client::new(),
+        }
+    }
+    
+    fn try_platform_verifier_client() -> Result<Client, Box<dyn std::error::Error + Send + Sync>> {
+        let tls_config = rustls_platform_verifier::tls_config();
+        let client = Client::builder()
+            .use_preconfigured_tls(tls_config)
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client with platform TLS: {}", e))?;
+        Ok(client)
+    }
+    
     pub async fn get_todays_schedule(&self) -> ApiResult<ScheduleResponse> {
         let url = format!("{}v1/schedule?sportId=1&hydrate=linescore", self.base_url);
         self.get(url).await
     }
+
 
     pub async fn get_schedule_date(&self, date: NaiveDate) -> ApiResult<ScheduleResponse> {
         let url = format!(
@@ -201,3 +252,4 @@ fn test_stat_group_lowercase() {
     assert_eq!("hitting".to_string(), StatGroup::Hitting.to_string());
     assert_eq!("pitching".to_string(), StatGroup::Pitching.to_string());
 }
+

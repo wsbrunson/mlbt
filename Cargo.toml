@@ -2,7 +2,7 @@
 name = "mlbt"
 version = "0.0.19"
 authors = ["Andrew Schneider <andjschneider@gmail.com>"]
-edition = "2024"
+edition = "2021"
 license = "MIT"
 repository = "https://github.com/mlb-rs/mlbt"
 readme = "README.md"
@@ -16,8 +16,12 @@ strip = true
 opt-level = "z"
 codegen-units = 1
 
+[[bin]]
+name = "mlbt"
+path = "src/main.rs"
+
 [workspace]
-members = [".", "api"]
+members = ["api"]
 
 [dependencies]
 anyhow = "1.0.98"
